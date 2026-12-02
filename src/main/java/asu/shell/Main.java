@@ -12,9 +12,8 @@ import asu.shell.sh.util.EnvManager;
 import asu.shell.sh.util.Util;
 import java.awt.EventQueue;
 import java.io.File;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.Reader;
 import org.apache.commons.cli.*;
 import org.apache.commons.lang.StringUtils;
 import me.asu.util.Strings;
@@ -50,6 +49,8 @@ public class Main {
             main.initialize();
         } catch (Exception e) {
             LOGGER.error("", e);
+            exit(1);
+            return;
         }
         try {
             main.mainLoop();
@@ -67,6 +68,8 @@ public class Main {
 
     private boolean useGUI = false;
 
+    private boolean skipLineFeed;
+
     public void initialize() throws Exception {
         if (useGUI) {
             guiConsole = new GuiConsole();
@@ -80,7 +83,7 @@ public class Main {
 
     }
 
-    private void mainLoop() throws IOException {
+    void mainLoop() throws IOException {
         if (useGUI) {
             EventQueue.invokeLater(() -> guiConsole.setVisible(true));
 
@@ -90,31 +93,28 @@ public class Main {
                 prompt();
             }
             String cmd = readCommandLine();
-            if (cmd != null) {
-                cmd = StringUtils.strip(cmd);
-                if (cmd.length() > 0
-                        && ("exit".equals(cmd.toLowerCase()) || "quit".equals(cmd.toLowerCase()))) {
-                    return;
-                }
-
-                if (cmd.length() > 0 && "clear".equals(cmd.toLowerCase())) {
-                    if (useGUI) {
-                        guiConsole.clear();
-                        continue;
-                    }
-                }
+            if (cmd == null) {
+                return;
+            }
+            String trimmed = StringUtils.strip(cmd);
+            if ("exit".equalsIgnoreCase(trimmed) || "quit".equalsIgnoreCase(trimmed)) {
+                return;
+            }
+            if (useGUI && "clear".equalsIgnoreCase(trimmed)) {
+                guiConsole.clear();
+                continue;
             }
 
-            CommandRunner commandRunner = parseCmd(cmd);
-
-            if (commandRunner.isBg()) {
-                Jobs.getInstance().add(commandRunner);
-            } else {
-                try {
+            try {
+                CommandRunner commandRunner = parseCmd(cmd);
+                if (commandRunner.isBg()) {
+                    Jobs.getInstance().add(commandRunner);
+                } else {
                     commandRunner.execute();
-                } catch (Exception e) {
-                    LOGGER.error("", e);
                 }
+            } catch (Exception e) {
+                System.err.println(e.getMessage());
+                LOGGER.error("Command failed", e);
             }
         }
     }
@@ -162,35 +162,34 @@ public class Main {
         System.out.print(EnvManager.getContextValue("asu.shell.prompt"));
     }
 
-    private String readCommandLine() throws IOException {
-        String str = null;
-        do {
-            str = readline();
-        } while ((str == null) || (str.trim().length() == 0));
-
-        return str.trim();
+    String readCommandLine() throws IOException {
+        String str;
+        while ((str = readline()) != null) {
+            if (!str.trim().isEmpty()) {
+                return str;
+            }
+        }
+        return null;
     }
 
     private String readline() throws IOException {
-        char[] rcb = new char[1024];
-        Reader reader = new InputStreamReader(System.in);
-        int len = reader.read(rcb, 0, rcb.length);
-        if (len < 0) {
-            return null; // EOL
-        }
-        if (rcb[len - 1] == '\r') {
-            len--; // remove CR at end;
-        } else if (rcb[len - 1] == '\n') {
-            len--; // remove LF at end;
-            if (len > 0 && rcb[len - 1] == '\r') {
-                len--; // remove the CR, if there is one
+        // Do not read ahead: commands and the pager also consume System.in.
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        int ch;
+        while ((ch = System.in.read()) != -1) {
+            if (skipLineFeed) {
+                skipLineFeed = false;
+                if (ch == '\n') {
+                    continue;
+                }
             }
+            if (ch == '\r' || ch == '\n') {
+                skipLineFeed = ch == '\r';
+                return line.toString();
+            }
+            line.write(ch);
         }
-        char[] b = new char[len];
-        if (len > 0) {
-            System.arraycopy(rcb, 0, b, 0, len);
-        }
-        return new String(b);
+        return line.size() == 0 ? null : line.toString();
     }
 
 }

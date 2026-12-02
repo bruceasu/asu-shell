@@ -2,6 +2,7 @@ package asu.shell.sh.commands;
 
 import java.io.FileReader;
 import java.util.Arrays;
+import java.util.Collections;
 import javax.script.ScriptEngine;
 import javax.script.ScriptEngineManager;
 import javax.script.ScriptException;
@@ -24,10 +25,8 @@ public class JsCommandWrapper extends Command {
 
     public JsCommandWrapper(String file) {
         // load the file
-        try {
-            FileReader reader = new FileReader(file);
+        try (FileReader reader = new FileReader(file)) {
             engine.eval(reader);
-            reader.close();
             engine.eval("var cmd = getCmd();var name =  cmd.getName();");
             String name = (String) engine.get("name");
             this.setCmd(name);
@@ -39,19 +38,21 @@ public class JsCommandWrapper extends Command {
     }
 
     @Override
-    public void execute(String... paramArrayOfString) throws Exception {
-        engine.put("args", Arrays.asList(paramArrayOfString));
+    public synchronized void execute(String... paramArrayOfString) throws Exception {
+        engine.put("args", paramArrayOfString == null
+                ? Collections.emptyList() : Arrays.asList(paramArrayOfString));
         engine.eval("var cmd = getCmd(); cmd.execute(args);");
     }
 
     @Override
-    public void executeBg(String... paramArrayOfString) throws Exception {
-        engine.put("args", Arrays.asList(paramArrayOfString));
+    public synchronized void executeBg(String... paramArrayOfString) throws Exception {
+        engine.put("args", paramArrayOfString == null
+                ? Collections.emptyList() : Arrays.asList(paramArrayOfString));
         engine.eval("var cmd = getCmd(); cmd.executeBg(args);");
     }
 
     @Override
-    public void usage() {
+    public synchronized void usage() {
         try {
             engine.eval("var cmd = getCmd(); cmd.usage();");
         } catch (ScriptException e) {

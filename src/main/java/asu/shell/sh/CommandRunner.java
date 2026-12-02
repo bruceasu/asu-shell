@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
-import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,7 +17,7 @@ public class CommandRunner {
 
     private String cmd;
 
-    private String[] cmdOpts;
+    private String[] cmdOpts = new String[0];
 
     private boolean bg;
 
@@ -47,55 +46,37 @@ public class CommandRunner {
 
     public class ThreadRunner extends Thread {
 
-        private volatile Thread myThread = Thread.currentThread();
-
-        public ThreadRunner() {
-        }
+        private volatile boolean cancelled;
 
         @Override
         public void run() {
-            if (myThread == null) {
-                return; // stopped before started.
+            if (cancelled) {
+                return;
             }
             try {
-                // all the run() method's code goes here
                 executeBg();
-                // do some work
-                Thread.yield(); // let another thread have some time perhaps to
-                // stop this one.
-                if (Thread.currentThread().isInterrupted()) {
-                    throw new InterruptedException("Stopped by ifInterruptedStop()");
-                }
-                // do some more work
-                myThread = null;
+            } catch (InterruptedException e) {
+                interrupt();
             } catch (Throwable t) {
                 LOGGER.error("", t);
             }
         }
 
         public void kill() {
-            Thread tmpBlinker = myThread;
-            myThread = null;
-            if (tmpBlinker != null) {
-                tmpBlinker.interrupt();
-            }
-
+            cancelled = true;
+            interrupt();
         }
     }
 
-    public Thread getThread() {
-        if (runner != null) {
-            return runner;
+    public synchronized Thread getThread() {
+        if (runner == null) {
+            runner = new ThreadRunner();
         }
-        runner = new ThreadRunner();
-
         return runner;
     }
 
-    public void kill() {
-        if (runner != null) {
-            runner.kill();
-        }
+    public synchronized void kill() {
+        ((ThreadRunner) getThread()).kill();
     }
 
     public boolean isBg() {
@@ -133,6 +114,9 @@ public class CommandRunner {
     }
 
     protected Command getCommand() {
+        if (this.cmd == null) {
+            return null;
+        }
         // to find the Command
         // find it at register first
         Command cmd = RegisterCommand.getCommand(this.cmd);
@@ -144,125 +128,86 @@ public class CommandRunner {
     }
 
     protected void praseCmd() {
-        String cl = this.getCommandLine();
-
-        if (cl == null || cl.trim().length() == 0) {
+        String cl = getCommandLine();
+        if (cl == null || cl.trim().isEmpty()) {
             return;
         }
 
-        cl = StringUtils.strip(cl);
-        if (cl.charAt(cl.length() - 1) == '&') {
-            bg = true;
-            cl = cl.substring(0, cl.length() - 1).trim();
+        int last = cl.length() - 1;
+        while (last >= 0 && Character.isWhitespace(cl.charAt(last))) {
+            last--;
+        }
+        boolean quoted = false;
+        for (int i = 0; i <= last; i++) {
+            char ch = cl.charAt(i);
+            if (ch == '\\') {
+                i++;
+            } else if (ch == '"') {
+                quoted = !quoted;
+            } else if (ch == '&' && i == last && !quoted) {
+                bg = true;
+                cl = cl.substring(0, last);
+            }
         }
 
-        //String[] opts = cl.split("\\s+");
         String[] opts = parse(cl);
-        if (opts.length == 1) {
-            this.cmd = opts[0];
-        } else {
-            this.cmd = opts[0];
-            this.cmdOpts = new String[opts.length - 1];
-            System.arraycopy(opts, 1, this.cmdOpts, 0, this.cmdOpts.length);
+        if (opts.length == 0 || opts[0].isEmpty()) {
+            throw new IllegalArgumentException("Missing command name");
         }
+        cmd = opts[0];
+        cmdOpts = new String[opts.length - 1];
+        System.arraycopy(opts, 1, cmdOpts, 0, cmdOpts.length);
     }
 
-    /**
-     * 支持 double quote 做为单字分界
-     * 支持 转义符号 \
-     *     转义： \\ \" \t \n \[SPC]
-     * @param line 命令行
-     * @return 单词数组
-     */
-    String[] parse(String line)
-    {
-        if (line == null || line.trim().isEmpty()) {
-            return null;
+    /** Splits arguments, preserving empty quotes and adjoining quoted fragments. */
+    String[] parse(String line) {
+        if (line == null) {
+            return new String[0];
         }
-
         List<String> tokens = new LinkedList<>();
-        char[] chars = line.toCharArray();
         StringBuilder buffer = new StringBuilder();
-        boolean quoteStart = false;
-        boolean escapeStart = false;
-        for (int i = 0; i < chars.length; i++) {
-            char ch = chars[i];
-            if (ch == '\"') {
-                if (escapeStart) {
-                    buffer.append('\"');
-                    escapeStart = false;
-                } else if(quoteStart) {
-                    // finished
+        boolean quoted = false;
+        boolean started = false;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == '\\') {
+                started = true;
+                if (i + 1 < line.length()) {
+                    char next = line.charAt(i + 1);
+                    if (next == 't' || next == 'n') {
+                        buffer.append(next == 't' ? '\t' : '\n');
+                        i++;
+                    } else if (next == '\\' || next == '"' || next == '&'
+                            || Character.isWhitespace(next)) {
+                        buffer.append(next);
+                        i++;
+                    } else {
+                        // Unknown escapes (including Windows path separators) stay literal.
+                        buffer.append(ch);
+                    }
+                } else {
+                    buffer.append(ch);
+                }
+            } else if (ch == '"') {
+                quoted = !quoted;
+                started = true;
+            } else if (Character.isWhitespace(ch) && !quoted) {
+                if (started) {
                     tokens.add(buffer.toString());
                     buffer.setLength(0);
-                    quoteStart = false;
-                } else {
-                    quoteStart = true;
-                    if (buffer.length() > 0) {
-                        tokens.add(buffer.toString());
-                        buffer.setLength(0);
-                    }
-                }
-            } else if (ch == '\\') {
-                if (escapeStart) {
-                    buffer.append('\\');
-                    escapeStart = false;
-                } else {
-                    escapeStart = true;
-                }
-            } else if (ch == 't') {
-                if (escapeStart) {
-                    buffer.append('\t');
-                    escapeStart = false;
-                } else {
-                    buffer.append(ch);
-                }
-            } else if (ch == 'n') {
-                if (escapeStart) {
-                    buffer.append('\n');
-                    escapeStart = false;
-                } else {
-                    buffer.append(ch);
-                }
-            } else if (ch == ' ') {
-                if (quoteStart) {
-                    buffer.append(' ');
-                } else if (escapeStart) {
-                    buffer.append(' ');
-                    escapeStart = false;
-                } else {
-                    // finish
-                    if (buffer.length() > 0) {
-                        tokens.add(buffer.toString());
-                        buffer.setLength(0);
-                    } else {
-                        // skip
-                    }
-                }
-            } else if (ch == '\t') {
-                if (quoteStart) {
-                    buffer.append('\t');
-                } else if (escapeStart) {
-                    buffer.append('\t');
-                    escapeStart = false;
-                } else {
-                    // finish
-                    if (buffer.length() > 0) {
-                        tokens.add(buffer.toString());
-                        buffer.setLength(0);
-                    } else {
-                        // skip
-                    }
+                    started = false;
                 }
             } else {
                 buffer.append(ch);
+                started = true;
             }
         }
-        if (buffer.length() > 0) {
-            tokens.add(buffer.toString());
-            buffer.setLength(0);
+        if (quoted) {
+            throw new IllegalArgumentException("Unterminated double quote");
         }
-
-        return tokens.toArray(new String[tokens.size()]);
+        if (started) {
+            tokens.add(buffer.toString());
+        }
+        return tokens.toArray(new String[0]);
     }
 }

@@ -1,7 +1,6 @@
 package asu.shell.sh;
 
 import asu.shell.sh.util.Assertion;
-import asu.shell.sh.util.Util;
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.Hashtable;
@@ -20,13 +19,13 @@ public class History {
         return instance;
     }
 
-    public void record(String commandLine) {
+    public synchronized void record(String commandLine) {
         Record localRecord = new Record(idCounter.getAndIncrement(), commandLine);
         this.commands.put(new Integer(localRecord.getId()), localRecord);
         trimHistory();
     }
 
-    public void printLast(int paramInt, PrintStream paramPrintStream) {
+    public synchronized void printLast(int paramInt, PrintStream paramPrintStream) {
         if ((paramInt == 0) || (paramInt > this.commands.size())) {
             paramInt = this.commands.size();
         }
@@ -39,9 +38,9 @@ public class History {
         }
     }
 
-    public String[] getHistArray() {
+    public synchronized String[] getHistArray() {
         List<String> list = new ArrayList();
-        int i = 0;
+        int i = this.idCounter.get() - this.commands.size();
         int j = this.idCounter.get();
         for (int k = i; k < j; k++) {
             Integer localInteger = new Integer(k);
@@ -52,17 +51,18 @@ public class History {
         return list.toArray(new String[0]);
     }
 
-    public int lastCommandId() {
+    public synchronized int lastCommandId() {
         return this.idCounter.get() - 1;
     }
 
-    public String commandLine(int paramInt) {
+    public synchronized String commandLine(int paramInt) {
         Record localRecord = this.commands.get(new Integer(paramInt));
         return localRecord == null ? null : localRecord.getCommandLine();
     }
 
     private void trimHistory() {
-        int i = Integer.parseInt(Util.systemProperty("asu.shell.history_size"));
+        int i = Math.max(0, Integer.parseInt(
+                System.getProperty("asu.shell.history_size", "100")));
 
         int j = this.idCounter.get() - this.commands.size();
         int k = this.commands.size() - i;

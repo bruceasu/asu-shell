@@ -88,7 +88,7 @@ public class GuiConsole extends JFrame {
     InputStream       oldInputStream = System.in;
     private int historyNum = 0;
     private int historyCur = 0;
-    private String[] historys;
+    private String[] historys = new String[0];
 
 
     private volatile boolean fullScreenFlag =  false;

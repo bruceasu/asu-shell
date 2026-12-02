@@ -3,12 +3,8 @@ package asu.shell.sh;
 import java.io.PrintStream;
 import java.util.Enumeration;
 import java.util.Vector;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public class Jobs {
-
-    private final ExecutorService serivce = Executors.newCachedThreadPool();
 
     private static Jobs instance = new Jobs();
 
@@ -18,12 +14,12 @@ public class Jobs {
         return instance;
     }
 
-    public void add(CommandRunner paramCommandRunner) {
+    public synchronized void add(CommandRunner paramCommandRunner) {
+        paramCommandRunner.getThread().start();
         this.jobs.addElement(paramCommandRunner);
-        serivce.execute(paramCommandRunner.getThread());
     }
 
-    public CommandRunner job(long paramInt) {
+    public synchronized CommandRunner job(long paramInt) {
         Enumeration<CommandRunner> localEnumeration = this.jobs.elements();
         while (localEnumeration.hasMoreElements()) {
             CommandRunner localCommandRunner = localEnumeration.nextElement();
@@ -35,16 +31,14 @@ public class Jobs {
         return null;
     }
 
-    public void remove(CommandRunner paramCommandRunner) {
+    public synchronized void remove(CommandRunner paramCommandRunner) {
         if (paramCommandRunner != null) {
             this.jobs.removeElement(paramCommandRunner);
         }
     }
 
-    public void print(PrintStream paramPrintStream) {
-        Enumeration<CommandRunner> localEnumeration = this.jobs.elements();
-        while (localEnumeration.hasMoreElements()) {
-            CommandRunner localCommandRunner = localEnumeration.nextElement();
+    public synchronized void print(PrintStream paramPrintStream) {
+        for (CommandRunner localCommandRunner : jobs.toArray(new CommandRunner[0])) {
             boolean done = false;
             if (!localCommandRunner.getThread().isAlive()) {
                 this.remove(localCommandRunner);
@@ -57,14 +51,13 @@ public class Jobs {
         }
     }
 
-    public void kill(int[] paramArrayOfInt) {
+    public synchronized void kill(int[] paramArrayOfInt) {
         for (int i = 0; i < paramArrayOfInt.length; i++) {
             int j = paramArrayOfInt[i];
             CommandRunner localCommandRunner = find(j);
             if (localCommandRunner == null) {
                 continue;
             }
-            remove(localCommandRunner);
             localCommandRunner.kill();
         }
     }

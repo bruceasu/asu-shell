@@ -8,8 +8,6 @@ import asu.shell.sh.util.EnvManager;
 import java.io.File;
 import java.io.FileFilter;
 import java.util.*;
-import java.util.concurrent.locks.Lock;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 import me.asu.util.ClassUtils;
 import org.apache.commons.lang.StringUtils;
@@ -20,44 +18,36 @@ public class RegisterCommand {
 
     private static final Logger log = LoggerFactory.getLogger(RegisterCommand.class);
 
-    private static Lock lock = new ReentrantLock();
-
     private static Map<String, Command> commands = new HashMap<String, Command>();
 
     static {
         initial();
     }
 
-    public static void register(String key, Command cmd) {
-        lock.lock();
+    public static synchronized void register(String key, Command cmd) {
         commands.put(key, cmd);
-        lock.unlock();
     }
 
-    public static void unregister(String key) {
-        lock.lock();
+    public static synchronized void unregister(String key) {
         if (commands.containsKey(key)) {
             commands.remove(key);
         }
-        lock.unlock();
     }
 
-    public static Command getCommand(String key) {
+    public static synchronized Command getCommand(String key) {
         return commands.get(key);
     }
 
-    public static String[] getCommandList() {
+    public static synchronized String[] getCommandList() {
         String[] keys = commands.keySet().toArray(new String[0]);
         return keys;
     }
 
-    public static void removeAllCommands() {
-        lock.lock();
+    public static synchronized void removeAllCommands() {
         commands.clear();
-        lock.unlock();
     }
 
-    public static void reload() {
+    public static synchronized void reload() {
         // URL[] externalURLs = new URL[]{ new URL(
         // "file:../TestHotDeployImpl/bin/" )};
         // cl = new URLClassLoader(externalURLs);
@@ -67,7 +57,7 @@ public class RegisterCommand {
         initial();
     }
 
-    public static void initial() {
+    public static synchronized void initial() {
         initJavaCommands();
         initScriptCommands();
         initShellCommands();
@@ -177,6 +167,19 @@ public class RegisterCommand {
     private static void initJavaCommands()
     {
         Set<Class<?>> cmds = ClassUtils.getClasses("asu.shell.sh.commands");
+        // One-Jar cannot enumerate package directories in its nested application JAR.
+        // Keep built-ins available even when the optional classpath scan is empty.
+        Collections.addAll(cmds,
+                asu.shell.sh.commands.Help.class,
+                asu.shell.sh.commands.History.class,
+                asu.shell.sh.commands.Jobs.class,
+                asu.shell.sh.commands.Kill.class,
+                asu.shell.sh.commands.ReloadCmds.class,
+                asu.shell.sh.commands.Native2ascii.class,
+                asu.shell.sh.commands.T2S.class,
+                asu.shell.sh.commands.GC.class,
+                asu.shell.sh.commands.LS.class,
+                asu.shell.sh.commands.Exit.class);
         if (!cmds.isEmpty() ) {
             List<Class<?>> collect = cmds.stream()
                                          .filter(clazz -> clazz.isAnnotationPresent(Cmd.class))
